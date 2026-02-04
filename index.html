@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>GIS Viewer</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@500;700&display=swap" rel="stylesheet">
+
+<!-- Leaflet -->
+<link rel="stylesheet" href="css/leaflet.css" />
+<link rel="stylesheet" href="css/leaflet-search.min.css" />
+<link rel="stylesheet" href="css/leaflet.defaultextent.css" />
+<link rel="stylesheet" href="css/Control.MiniMap.min.css"/>
+<link rel="stylesheet" href="css/easy-button.css"/>
+
+
+<script src="js/leaflet.js"></script>
+<script src="js/leaflet-search.min.js"></script>
+<script src="js/Control.MiniMap.min.js"></script>
+<script src="js/leaflet.defaultextent.js"></script>
+<script src="js/easy-button.js"></script>
+
+<!-- PapaParse (CSV 読み込み用) -->
+<script src="js/papaparse.min.js"></script>
+
+<style>
+body {margin: 0;font-family: sans-serif;}
+#header {
+    height: 60px;
+    padding: 10px;
+    background: #eee;
+    border-bottom: 1px solid #ccc;
+    display: flex; 
+    justify-content: space-between; /* ← 左右に配置 */ 
+    align-items: center;
+}
+
+#title-area { display: flex; align-items: center; gap: 10px; /* アイコンと文字の間隔 */ } 
+#title-icon { width: 45px; height: 50px; }
+
+#container {
+    display: flex;
+    height: calc(100vh - 80px);
+}
+#map {flex: 1;}
+#table-area {
+    width: 35%;
+    overflow-y: auto;
+    border-left: 1px solid #ccc;
+    padding: 10px;
+}
+
+/* テーブル全体のスタイル */
+#table-area table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+/* ヘッダーとセルの縦線 */
+#table-area th, #table-area td {
+    border: 1px solid #ccc;
+    padding: 6px;
+}
+
+/* 行ホバー時の色変更 */
+#table-area tr:hover {
+    background-color: #f0f8ff;
+}
+#title {
+    font-size: 20px;
+    font-family: 'Noto Sans JP', sans-serif;
+    font-weight: 700; letter-spacing: 1.2px; color: #333;
+}
+</style>
+</head>
+
+<body>
+
+<div id="header">
+    <div id="title-area"> 
+        <img src="symbol/title_symbol.png" id="title-icon" alt="icon"> 
+        <div id="title">GIS Viewer — CSV Table Edition</div> 
+    </div>
+    
+    
+</div>
+
+<div id="container">
+    <div id="map"></div>
+    <div id="table-area"></div>
+</div>
+
+<script>
+// --- Leaflet 地図初期化 ---
+const map = L.map('map',{defaultExtentControl: true}).setView([43.5, 142.7], 7);
+
+var gsi_pale = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',{attribution:"国土地理院　地理院タイル"});
+var gsi_img = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{attribution:"国土地理院　地理院タイル"});
+var osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', 
+{attribution: '&copy; <a href="https://www.openstreetmap.orgtOpenStreetMap</a> contributors'});
+
+
+// Control layers
+baseMaps = {"淡色地図": gsi_pale,"シームレス写真": gsi_img,"オープンストリートマップ": osm};
+var overlayMaps = {};
+
+
+L.control.layers(baseMaps, overlayMaps, {collapsed: true}).addTo(map);
+osm.addTo(map);
+
+// Scale 
+L.control.scale({maxWidth: 200}).addTo(map);
+
+// Minimap
+var gsipale2 = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png');
+var miniMap = new L.Control.MiniMap(gsipale2, { toggleDisplay: true, position: 'bottomright' }).addTo(map);
+
+
+let markers = []; // マーカー保持
+
+// --- CSV 読み込み ---
+fetch("data/data.csv")
+  .then(res => res.arrayBuffer())
+  .then(buffer => {
+    const decoder = new TextDecoder("shift-jis"); // 文字コード指定
+    const csvText = decoder.decode(buffer);
+
+    Papa.parse(csvText, {
+      header: true,
+      dynamicTyping: true,
+      complete: function(results) {
+        displayData(results.data);
+      }
+    });
+  });
+
+
+
+// --- 表示処理 ---
+function displayData(data) {
+    const tableArea = document.getElementById("table-area");
+    tableArea.innerHTML = ""; // 初期化
+    markers.forEach(m => map.removeLayer(m)); // マーカー削除
+    markers = [];
+
+    // --- テーブル要素を作成 ---
+    const table = document.createElement("table");
+    table.style.width = "100%";
+    table.style.borderCollapse = "collapse";
+
+    // --- ヘッダー行（C列以降） ---
+    const header = document.createElement("tr");
+    const sample = data[0];
+    const keys = Object.keys(sample).slice(2); // C列以降
+    keys.push("StreetView")
+    keys.forEach(k => {
+        const th = document.createElement("th");
+        th.textContent = k;
+        th.style.borderBottom = "1px solid #ccc";
+        th.style.padding = "6px";
+        header.appendChild(th);
+    });
+    table.appendChild(header);
+
+    // --- データ行 ---
+    data.forEach((row, index) => {
+        if (!row.lat || !row.lon) return;
+
+        // マーカー作成
+        const marker = L.marker([row.lat, row.lon]).addTo(map);
+        markers.push(marker);
+
+        // テーブル行
+        const tr = document.createElement("tr");
+        tr.style.cursor = "pointer";
+
+        keys.forEach(k => {
+            const td = document.createElement("td");
+            if (k === "photo" && row[k]) {
+                const url = "data/image/" + row[k]; 
+                td.innerHTML = `<a href="${url}" target="_blank">${row[k]}</a>`; 
+                //td.innerHTML = `<img src="data/image/${row[k]}" width="80">`;
+            }
+            else if (k === "StreetView") { 
+            const url = `https://www.google.com/maps?q=&layer=c&cbll=${row.lat},${row.lon}`; td.innerHTML = `<a href="${url}" target="_blank">Street View</a>`; }
+            else { 
+                td.textContent = row[k]; }
+            //td.textContent = row[k];
+            td.style.padding = "6px";
+            td.style.borderBottom = "1px solid #eee";
+            tr.appendChild(td);
+        });
+
+        // 行クリックでズーム
+        tr.addEventListener("click", () => {
+            map.setView([row.lat, row.lon], 14);
+            marker.openPopup();
+        });
+
+        table.appendChild(tr);
+    });
+
+    tableArea.appendChild(table);
+}
+
+</script>
+
+</body>
+</html>
